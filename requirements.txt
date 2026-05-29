@@ -1,0 +1,8 @@
+# Reference environment versions (no-lindblad conda env)
+# Tighter pins are not required; these are the minimums the code was tested on.
+torch>=2.0
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
+qutip>=5.0
+torchdiffeq>=0.2.4

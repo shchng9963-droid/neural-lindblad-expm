@@ -1,0 +1,29 @@
+# Byte-compiled
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Virtualenvs / build
+.env
+.venv/
+env/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Experiment artifacts (computed locally; not redistributed in this repo)
+results/
+*.log
+
+# Backups
+*.bak
+*.bak_*
