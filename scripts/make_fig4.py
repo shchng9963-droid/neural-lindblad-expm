@@ -8,6 +8,7 @@ Wall-clock seconds (expm vs rk4_100):
 """
 import matplotlib.pyplot as plt
 import matplotlib as mpl
+from pathlib import Path
 
 mpl.rcParams.update({
     "font.family": "serif",
@@ -63,6 +64,7 @@ ax.set_xlabel(r"Hilbert space dimension $d$")
 ax.set_ylabel(r"GPU training speedup (expm $/$ RK4)")
 
 plt.tight_layout()
-out = "/home/wangshuchang/quantumattack/prr_paper/paper/figures/fig4_speedup.pdf"
+out = Path(__file__).resolve().parents[1] / "figures" / "fig4_speedup.pdf"
+out.parent.mkdir(parents=True, exist_ok=True)
 plt.savefig(out, bbox_inches="tight")
 print(f"Saved: {out}")

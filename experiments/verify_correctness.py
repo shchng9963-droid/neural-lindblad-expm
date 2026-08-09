@@ -1,205 +1,151 @@
-"""
-Verification script: check correctness of Neural Lindblad experiment code.
-"""
-# --- repo path bootstrap ---
-import sys as _sys, os as _os
-_REPO_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-if _REPO_ROOT not in _sys.path:
-    _sys.path.insert(0, _REPO_ROOT)
-# --------------------------
+"""Strict physics and numerical regression checks for the experiment code."""
 
-import torch
-import numpy as np
-import sys
+import sys as _sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in _sys.path:
+    _sys.path.insert(0, str(_REPO_ROOT))
+
 import time
-from neural_lindblad import *
 
-print("="*60)
-print("VERIFICATION 1: Liouvillian construction correctness")
-print("="*60)
+import numpy as np
+import torch
 
-# Build a simple 2-level system and verify against known formula
+from neural_lindblad import (
+    DEVICE,
+    DTYPE,
+    build_liouvillian,
+    compute_spectral_norm_power_iter,
+    make_driven_dissipative_cavity,
+    make_spin_chain,
+    propagate_expm,
+    propagate_rk4,
+    rho_to_vec,
+    vec_to_rho,
+)
+
+
+def report(name, passed, detail=""):
+    status = "PASS" if passed else "FAIL"
+    print(f"[{status}] {name}" + (f": {detail}" if detail else ""))
+    return bool(passed)
+
+
+checks = []
+
+# With H=(omega/2)sigma_z, |0> is the higher-energy state and
+# sigma_minus=|1><0|.  This is the convention used by the repository.
 d = 2
 omega = 1.0
 gamma = 0.5
+H = torch.tensor(
+    [[omega / 2, 0], [0, -omega / 2]],
+    dtype=torch.complex128,
+    device=DEVICE,
+)
+sigma_minus = torch.tensor(
+    [[0, 0], [1, 0]], dtype=torch.complex128, device=DEVICE
+)
+L = build_liouvillian(H, [np.sqrt(gamma) * sigma_minus], d)
 
-# Manual construction: H = omega/2 * sigma_z, V = sqrt(gamma) * sigma_minus
-H = torch.tensor([[omega/2, 0], [0, -omega/2]], dtype=torch.complex128, device=DEVICE)
-sm = torch.tensor([[0, 0], [1, 0]], dtype=torch.complex128, device=DEVICE)
-V = np.sqrt(gamma) * sm
+rho_excited = torch.tensor(
+    [[1, 0], [0, 0]], dtype=torch.complex128, device=DEVICE
+)
+drho = vec_to_rho(L @ rho_to_vec(rho_excited), d)
+population_ok = (
+    abs(drho[0, 0].real + gamma) < 1e-10
+    and abs(drho[1, 1].real - gamma) < 1e-10
+)
+checks.append(
+    report(
+        "amplitude-damping populations",
+        population_ok,
+        f"d00={drho[0,0].real:.6g}, d11={drho[1,1].real:.6g}",
+    )
+)
 
-L = build_liouvillian(H, [V], d)
-
-# Verify: apply L to vec(|1><1|)
-rho_excited = torch.tensor([[0, 0], [0, 1]], dtype=torch.complex128, device=DEVICE)
-v_excited = rho_to_vec(rho_excited)
-dv = L @ v_excited
-drho = vec_to_rho(dv, d)
-
-# Expected: V = sqrt(gamma)*|0><1|, so V|1> = sqrt(gamma)|0>
-# drho/dt for rho=|1><1|: V rho V† - 1/2{V†V, rho} = gamma|0><0| - gamma|1><1|
-print(f"drho for |1><1| state:")
-print(f"  drho[0,0] = {drho[0,0].real:.4f} (expected: {gamma:.4f})")
-print(f"  drho[1,1] = {drho[1,1].real:.4f} (expected: {-gamma:.4f})")
-print(f"  Correct: {abs(drho[0,0].real - gamma) < 1e-10 and abs(drho[1,1].real + gamma) < 1e-10}")
-
-# Check off-diagonal: for rho = |0><1|, drho/dt = -i*omega*|0><1| - gamma/2*|0><1|
-rho_coh = torch.tensor([[0, 1], [0, 0]], dtype=torch.complex128, device=DEVICE)
-v_coh = rho_to_vec(rho_coh)
-dv_coh = L @ v_coh
-drho_coh = vec_to_rho(dv_coh, d)
-expected_01 = (-1j*omega - gamma/2)
-print(f"  drho[0,1] = {drho_coh[0,1]:.6f} (expected: {expected_01:.6f})")
-print(f"  Correct: {abs(drho_coh[0,1] - expected_01) < 1e-10}")
-
-print("\n" + "="*60)
-print("VERIFICATION 2: CPTP preservation by expm")
-print("="*60)
+rho_coh = torch.tensor(
+    [[0, 1], [0, 0]], dtype=torch.complex128, device=DEVICE
+)
+drho_coh = vec_to_rho(L @ rho_to_vec(rho_coh), d)
+expected_coh = -1j * omega - gamma / 2
+coherence_ok = abs(drho_coh[0, 1] - expected_coh) < 1e-10
+checks.append(
+    report(
+        "amplitude-damping coherence",
+        coherence_ok,
+        f"observed={drho_coh[0,1]}, expected={expected_coh}",
+    )
+)
 
 d = 4
 H_true, V_true = make_driven_dissipative_cavity(d)
 L_true = build_liouvillian(H_true, V_true, d)
 dt = 0.5
-
-# Start from a valid density matrix
 psi = torch.randn(d, dtype=torch.complex128, device=DEVICE)
 psi = psi / psi.norm()
 rho0 = torch.outer(psi, psi.conj())
 v0 = rho_to_vec(rho0)
+rho1 = vec_to_rho(propagate_expm(L_true, v0, dt), d)
+trace_error = abs(float(rho1.trace().real.item()) - 1.0)
+min_eig = float(torch.linalg.eigvalsh(0.5 * (rho1 + rho1.conj().T)).min().real.item())
+herm_error = float((rho1 - rho1.conj().T).norm().item())
+checks.append(report("expm trace preservation", trace_error < 1e-8, f"error={trace_error:.3e}"))
+checks.append(report("expm positivity", min_eig > -1e-10, f"min_eig={min_eig:.3e}"))
+checks.append(report("expm Hermiticity", herm_error < 1e-10, f"error={herm_error:.3e}"))
 
-# Propagate with expm
-v1 = propagate_expm(L_true, v0, dt, n_steps=1)
-rho1 = vec_to_rho(v1, d)
+v_expm = propagate_expm(L_true, v0, dt)
+v_rk4_100 = propagate_rk4(L_true, v0, dt / 100, 100)
+v_rk4_1000 = propagate_rk4(L_true, v0, dt / 1000, 1000)
+err_100 = float((v_rk4_100 - v_expm).norm().item())
+err_1000 = float((v_rk4_1000 - v_expm).norm().item())
+checks.append(
+    report(
+        "RK4 fourth-order convergence",
+        err_1000 < err_100 / 1000,
+        f"err100={err_100:.3e}, err1000={err_1000:.3e}",
+    )
+)
 
-# Check trace preservation
-tr0 = rho0.trace().real.item()
-tr1 = rho1.trace().real.item()
-print(f"Trace before: {tr0:.10f}")
-print(f"Trace after:  {tr1:.10f}")
-print(f"Trace preserved: {abs(tr1 - 1.0) < 1e-8}")
-
-# Check positivity (eigenvalues >= 0)
-eigvals = torch.linalg.eigvalsh(rho1).real
-min_eig = eigvals.min().item()
-print(f"Min eigenvalue after propagation: {min_eig:.2e}")
-print(f"Positive: {min_eig > -1e-10}")
-
-# Check Hermiticity
-herm_err = (rho1 - rho1.conj().T).norm().item()
-print(f"Hermiticity error: {herm_err:.2e}")
-print(f"Hermitian: {herm_err < 1e-10}")
-
-print("\n" + "="*60)
-print("VERIFICATION 3: RK4 vs expm accuracy")
-print("="*60)
-
-# Compare RK4 with many steps to expm (should agree)
-v_expm = propagate_expm(L_true, v0, dt, n_steps=1)
-v_rk4_100 = propagate_rk4(L_true, v0, dt/100, 100)
-v_rk4_1000 = propagate_rk4(L_true, v0, dt/1000, 1000)
-
-err_100 = (v_rk4_100 - v_expm).norm().item()
-err_1000 = (v_rk4_1000 - v_expm).norm().item()
-print(f"RK4(100 steps) vs expm error: {err_100:.2e}")
-print(f"RK4(1000 steps) vs expm error: {err_1000:.2e}")
-print(f"Convergence ratio (should be ~10^4 for RK4): {err_100/err_1000:.1f}")
-
-print("\n" + "="*60)
-print("VERIFICATION 4: CRITICAL TIMING BUG CHECK")
-print("="*60)
-
-# Current code: computes matrix_exp INSIDE the loop (200 times per epoch)
 n_traj, n_times = 20, 10
-
-# Method A: expm computed every time (current code)
 t0 = time.time()
-for rep in range(5):
-    for i in range(n_traj):
-        for t in range(n_times):
-            v_pred = propagate_expm(L_true, v0, dt, n_steps=1)
-t_current = (time.time() - t0) / 5
-
-# Method B: expm computed once, reused (correct approach)
+for _ in range(3):
+    for _ in range(n_traj * n_times):
+        _ = propagate_expm(L_true, v0, dt)
+uncached = (time.time() - t0) / 3
 t0 = time.time()
-for rep in range(5):
-    prop = torch.linalg.matrix_exp(dt * L_true)
-    for i in range(n_traj):
-        for t in range(n_times):
-            v_pred = prop @ v0
-t_fixed = (time.time() - t0) / 5
+for _ in range(3):
+    Phi = torch.linalg.matrix_exp(dt * L_true)
+    for _ in range(n_traj * n_times):
+        _ = Phi @ v0
+cached = (time.time() - t0) / 3
+checks.append(
+    report(
+        "cached propagator speed",
+        cached < uncached,
+        f"uncached={uncached:.4f}s, cached={cached:.4f}s",
+    )
+)
 
-print(f"Current code (expm per call): {t_current*1000:.1f} ms per epoch")
-print(f"Fixed code (expm once):       {t_fixed*1000:.1f} ms per epoch")
-print(f"Speedup from fix: {t_current/t_fixed:.1f}x")
-print(f"\n*** BUG: expm is computed {n_traj*n_times} times per epoch instead of once! ***")
+rho_a = torch.zeros(d, d, dtype=torch.complex128, device=DEVICE)
+rho_b = torch.zeros(d, d, dtype=torch.complex128, device=DEVICE)
+rho_a[0, 0] = 1
+rho_b[1, 1] = 1
+td = float(0.5 * torch.linalg.svdvals(rho_a - rho_b).sum().real.item())
+checks.append(report("trace distance", abs(td - 1.0) < 1e-10, f"TD={td:.6g}"))
 
-# Now test at d=16
-print("\n--- Same test at d=16 ---")
-d16 = 16
-H16, V16 = make_spin_chain(d16)
-L16 = build_liouvillian(H16, V16, d16)
-m16 = 2 * d16 * d16
-v0_16 = torch.randn(m16, dtype=DTYPE, device=DEVICE)
+sigma_svd = float(torch.linalg.svdvals(L_true)[0].item())
+torch.manual_seed(1234)
+sigma_power, _ = compute_spectral_norm_power_iter(L_true, n_iter=100)
+rel_error = abs(float(sigma_power.item()) - sigma_svd) / sigma_svd
+checks.append(report("spectral-norm power iteration", rel_error < 0.01, f"rel_error={rel_error:.3e}"))
 
-t0 = time.time()
-for i in range(10):
-    _ = propagate_expm(L16, v0_16, 0.4, n_steps=1)
-t_expm_10 = time.time() - t0
+# Exercise the moderate-dimensional constructor as a final shape/device check.
+H16, V16 = make_spin_chain(16)
+L16 = build_liouvillian(H16, V16, 16)
+checks.append(report("d=16 Liouvillian shape", tuple(L16.shape) == (512, 512), str(tuple(L16.shape))))
 
-t0 = time.time()
-prop16 = torch.linalg.matrix_exp(0.4 * L16)
-for i in range(100):
-    _ = prop16 @ v0_16
-t_matvec_100 = time.time() - t0
-
-t0 = time.time()
-for i in range(10):
-    _ = propagate_rk4(L16, v0_16, 0.04, 10)
-t_rk4_10 = time.time() - t0
-
-print(f"d=16: 10x expm calls: {t_expm_10*1000:.1f} ms")
-print(f"d=16: 1x expm + 100x matvec: {t_matvec_100*1000:.1f} ms")
-print(f"d=16: 10x RK4(10 steps): {t_rk4_10*1000:.1f} ms")
-print(f"Single expm cost: {t_expm_10/10*1000:.2f} ms")
-print(f"Single matvec cost: {t_matvec_100/100*1000:.2f} ms")
-print(f"Single RK4(10) cost: {t_rk4_10/10*1000:.2f} ms")
-
-print("\n" + "="*60)
-print("VERIFICATION 5: Trace distance computation")
-print("="*60)
-
-d = 4
-rho_0 = torch.zeros(d, d, dtype=torch.complex128, device=DEVICE)
-rho_0[0,0] = 1.0
-rho_1 = torch.zeros(d, d, dtype=torch.complex128, device=DEVICE)
-rho_1[1,1] = 1.0
-diff = rho_0 - rho_1
-td = 0.5 * torch.linalg.svdvals(diff).sum().real.item()
-print(f"TD(|0><0|, |1><1|) = {td:.6f} (expected: 1.0)")
-print(f"Correct: {abs(td - 1.0) < 1e-6}")
-
-print("\n" + "="*60)
-print("VERIFICATION 6: sigma_max via power iteration vs SVD")
-print("="*60)
-
-sigma_svd = torch.linalg.svdvals(L_true)[0].item()
-sigma_power, _ = compute_spectral_norm_power_iter(L_true, n_iter=20)
-print(f"sigma_max (SVD):   {sigma_svd:.6f}")
-print(f"sigma_max (power): {sigma_power.item():.6f}")
-print(f"Relative error: {abs(sigma_power.item() - sigma_svd)/sigma_svd:.2e}")
-print(f"Accurate (< 1%): {abs(sigma_power.item() - sigma_svd)/sigma_svd < 0.01}")
-
-print("\n" + "="*60)
-print("SUMMARY")
-print("="*60)
-print("""
-CRITICAL BUG FOUND:
-  propagate_expm() computes torch.linalg.matrix_exp() on EVERY call.
-  In the training loop, it's called n_traj * n_times = 200 times per epoch.
-  But since L doesn't change within an epoch, expm should be computed ONCE.
-  
-  This makes expm appear MUCH slower than it actually is.
-  The reported timing comparison (expm vs RK4) is INVALID.
-  
-  FIX: Compute prop = matrix_exp(dt * L) once per epoch, then use prop @ v.
-""")
+passed = all(checks)
+print(f"All checks passed: {passed}")
+raise SystemExit(0 if passed else 1)
