@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software or the accompanying numerical records, please cite the associated manuscript."
+message: "If you use this experimental software, please cite the associated manuscript."
 title: "Integrator-Induced Spectral Bias in Lindblad Generator Learning"
 type: software
 authors:

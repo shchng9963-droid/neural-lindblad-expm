@@ -20,15 +20,9 @@ build/
 dist/
 *.egg-info/
 
-# Experiment artifacts. Preserve only the final records used in the paper.
-results/*
-!results/pra_strengthening/
-results/pra_strengthening/*
-!results/pra_strengthening/cavity_d8_solver_envelope.json
-!results/pra_strengthening/xxz_d16_equal_seed.json
-!results/pra_strengthening/tc_d16_complete.json
-!results/pra_strengthening/rabi_d16_complete.json
-!results/pra_strengthening/final_summary.csv
+# Generated experiment artifacts
+results/
+figures/
 *.log
 
 # Backups

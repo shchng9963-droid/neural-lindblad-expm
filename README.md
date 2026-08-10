@@ -1,7 +1,7 @@
 # Integrator-Induced Spectral Bias in Lindblad Generator Learning
 
-This repository contains the code, completed numerical records, aggregation tools,
-and figure scripts supporting the revised Physical Review A manuscript.
+This repository contains the experimental source code and numerical regression
+checks supporting the Physical Review A manuscript.
 
 ## Contents
 
@@ -11,17 +11,13 @@ and figure scripts supporting the revised Physical Review A manuscript.
         Strict matched-seed experiment driver used for the revised study.
     experiments/verify_correctness.py
         Physics and numerical regression checks.
-    scripts/
-        Aggregation and publication-figure scripts.
-    results/pra_strengthening/
-        Four completed JSON records and their combined CSV summary.
-    figures/
-        PDF and PNG versions of the five manuscript figures.
+    experiments/
+        Additional experiment and diagnostic drivers used during development.
+    v2/
+        Modular implementations of the model, integrators, and training loop.
 
-The public data bundle excludes unfinished checkpoints, smoke-test output,
-bytecode, and machine-local paths. Server hostnames have been removed
-from the public JSON copies. Software versions, CUDA versions, GPU models,
-configuration values, seeds, histories, and final metrics remain recorded.
+Generated result files, figures, plotting utilities, bytecode, logs, and
+machine-local paths are not distributed in this code-only repository.
 
 ## Installation
 
@@ -42,19 +38,6 @@ The script exits with a nonzero status if a check fails. It covers the
 amplitude-damping convention, trace preservation, Hermiticity, positivity,
 fourth-order RK4 convergence, cached exponential reuse, trace distance,
 spectral-norm estimation, and the production Liouvillian shape.
-
-## Completed records
-
-The distributed result files contain 51 completed runs:
-
-    cavity_d8_solver_envelope.json    15 runs
-    xxz_d16_equal_seed.json           12 runs
-    tc_d16_complete.json              12 runs
-    rabi_d16_complete.json            12 runs
-
-Each solver has three seeds. The cavity sweep contains expm and RK4 with 1, 2,
-3, and 10 substeps. Each d=16 comparison contains expm, RK4-10, RK4-100, and
-the relaxed DOPRI5 configuration.
 
 ## Reproducing the experiments
 
@@ -101,31 +84,6 @@ Equal-seed d=16 Rabi comparison:
 Long jobs checkpoint after every completed method-seed pair and resume completed
 pairs automatically.
 
-## Aggregating results
-
-    python scripts/summarize_pra_strengthening.py \
-      results/pra_strengthening/cavity_d8_solver_envelope.json \
-      results/pra_strengthening/xxz_d16_equal_seed.json \
-      results/pra_strengthening/tc_d16_complete.json \
-      results/pra_strengthening/rabi_d16_complete.json \
-      --out results/pra_strengthening/final_summary.csv
-
-The reported standard deviations are sample standard deviations over the three
-base seeds.
-
-## Regenerating the figures
-
-    python scripts/make_pra_comparison_figures.py \
-      --results results/pra_strengthening --outdir figures
-
-    python scripts/make_pra_training_figure_uniform.py \
-      --results results/pra_strengthening --outdir figures
-
-    python scripts/make_pra_legacy_figures.py --outdir figures
-
-The commands generate the cavity sweep, cross-system comparison,
-optimization-path figure, and two diagnostic figures.
-
 ## Result interpretation
 
 Every learned generator is evaluated on independently generated held-out states
@@ -133,9 +91,10 @@ with exact exponential propagation. Core training time contains synchronized
 forward propagation, backpropagation, gradient clipping, and the optimizer
 step. It excludes dataset generation and diagnostic checkpoints.
 
-The distributed JSON files are the source records for the reported means,
-standard deviations, optimization paths, map norms, and state-physicality
-diagnostics.
+Each run writes a JSON record containing its configuration, seed mapping,
+diagnostic history, final metrics, and software and hardware metadata. The
+driver resumes completed method-seed pairs when an existing output file is
+supplied.
 
 ## License and citation
 
