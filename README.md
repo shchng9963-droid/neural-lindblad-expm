@@ -16,8 +16,8 @@ checks supporting the Physical Review A manuscript.
     v2/
         Modular implementations of the model, integrators, and training loop.
 
-Generated result files, figures, plotting utilities, bytecode, logs, and
-machine-local paths are not distributed in this code-only repository.
+The current code release excludes generated result files, figures, plotting
+utilities, bytecode, logs, and machine-local paths.
 
 ## Installation
 
